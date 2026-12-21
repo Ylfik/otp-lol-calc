@@ -2980,12 +2980,45 @@ function computeBuild(b, target){
     const hasSpellblade = equipped.some(e => (PV[e.it.n] || []).some(f => f.spellblade));
     let sbReadyAt = 0;
     const memo = CHAMP.newState ? CHAMP.newState() : {};   /* the champion's own counter */
+
+    const timing = CHAMP.timing || null;
+    const empRe = timing && timing.empower ? new RegExp(timing.empower.parts) : null;
+    const stamps = new Array(seq.length).fill(0);
+    const empOf = new Array(seq.length).fill(false);
+    if(timing){
+      const gcd = (timing.gcd || 0) / (timing.gcdHaste ? 1 + (tot.ah || 0)/100 : 1);
+      let t = 0, lastNew = -1e9, lastCast = -1e9, emp = 0;
+      const castAt = {};
+      seq.forEach((sx, i) => {
+        if(sx.kind === "cast" || sx.kind === "spell"){
+          if(sx.awakenOf && castAt[sx.awakenOf] !== undefined)
+            t = Math.max(t, castAt[sx.awakenOf] + (timing.awakenMin || 0));
+          else { t = Math.max(t, lastNew + gcd); lastNew = t; }
+          castAt[sx.id] = t;
+          stamps[i] = t;
+          lastCast = t;
+          emp = timing.empower ? timing.empower.charges : 0;
+        } else if(sx.kind === "attack"){
+          stamps[i] = t;
+          const ok = !!(emp > 0 && timing.empower
+            && (!timing.empower.window || t - lastCast <= timing.empower.window + 1e-9));
+          empOf[i] = ok;
+          t += 1 / Math.max(0.1, asNow * (ok ? 1 + (timing.empower.as || 0) : 1));
+          if(emp > 0) emp--;
+        } else stamps[i] = t;
+      });
+    }
+    let finChamp = 0;
+
     seq.forEach((st, si) => {
       let d = 0;
       const parts = [];
+      const empActive = !!(timing && timing.empower && st.kind === "attack" && empOf[si]);
+      const jette = x => !!(empRe && st.kind === "attack" && !empActive && empRe.test(x.n));
 
       if(st.kind === "cast" || st.kind === "spell"){
         charged = true;
+        if(timing) time = Math.max(time, stamps[si]);
         inst++;
         if(mrRedPer) vileStacks = Math.min(mrRedCap, vileStacks + 1);   /* one per cast */
         if(arRedPer) carveStacks = Math.min(arRedCap, carveStacks + 1);
@@ -3002,9 +3035,9 @@ function computeBuild(b, target){
         const hit = (autoHit - capped + built) * ampBasic * rate;
         d += hit; autoAll += hit;
         /* stacks already up when this attack starts */
-        const asHere = asRamps.length
+        const asHere = (asRamps.length
           ? Math.min(2.5, base.as * (1 + (tot.bonusASpct - asRampMax + rampASpct(a - 1))/100))
-          : asNow;
+          : asNow) * (empActive && timing.empower ? 1 + (timing.empower.as || 0) : 1);
         time += 1 / Math.max(0.1, asHere);
         parts.push({n:"basicAttack", v:hit});
       }
@@ -3017,7 +3050,18 @@ function computeBuild(b, target){
       /* A summon is not one hit: Wolf and the spiderlings strike over and over
          while the fight runs, at a rate set by attack speed. Such a step says
          how many times, and each pass sees the target lower than the last. */
-      const passes = st.times ? Math.max(1, Math.round(st.times({A, tot, asNow}))) : 1;
+      let passes = st.times ? Math.max(1, Math.round(st.times({A, tot, asNow}))) : 1;
+      if(timing && st.field){
+        const t0 = stamps[si];
+        let fin = t0 + st.field.duration;
+        for(let j = si + 1; j < seq.length; j++)
+          if((st.field.endedBy || []).indexOf(seq[j].id) >= 0){ fin = Math.min(fin, stamps[j]); break; }
+        let n = 0;
+        const tot_ = Math.round(st.field.duration / st.field.every);
+        for(let k = 1; k <= tot_; k++) if(t0 + k * st.field.every <= fin + 1e-9) n++;
+        passes = n;
+        if(n > 0) finChamp = Math.max(finChamp, t0 + n * st.field.every);
+      }
       let rid = null;
       for(let t = 0; t < passes; t++){
         const one = CHAMP.onStep
@@ -3026,6 +3070,7 @@ function computeBuild(b, target){
         if(t === 0){ rid = one; }
         else {
           (one.parts || []).forEach(x => {
+            if(jette(x)) return;
             const v = x.v * mulOf(x.type);
             if(!v) return;
             d += v; stanceDmg += v; casts++;
@@ -3037,6 +3082,7 @@ function computeBuild(b, target){
       }
       if(rid){
         (rid.parts || []).forEach(x => {
+          if(jette(x)) return;
           const v = x.v * mulOf(x.type);
           if(!v) return;
           d += v; stanceDmg += v; casts++;   /* each landing feeds Focused Will */
@@ -3128,7 +3174,7 @@ function computeBuild(b, target){
     const ovHeal = dmg * tot.ov/100;
     heal += lsHeal + ovHeal + runeHeal*hsMul;
 
-    const span = time || A.comboTime;
+    const span = (timing ? Math.max(time, finChamp) : time) || A.comboTime;
     return {dmg, heal, shield, lsHeal, ovHeal, stanceDmg, attacks:a, time:span,
             dps: dmg / span, hps: heal / span,
             ms: def && def.ms ? def.ms(A) : A.msIdle,
