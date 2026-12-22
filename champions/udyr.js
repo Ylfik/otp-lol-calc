@@ -4,8 +4,8 @@ window.CHAMPION = {
     stepMenu:[
       {id:"aa",    kind:"attack", en:"Auto attack",       fr:"Auto-attaque"},
       {id:"aaAwk", kind:"attack", awakened:true, en:"Auto, awakened", fr:"Auto, éveillée"},
-      {id:"cq",    kind:"cast", label:"Q", en:"Q — enter Wilding Claw", fr:"Q — Griffe sauvage"},
-      {id:"cqAwk", kind:"cast", label:"Q", awakened:true, awakenOf:"cq", en:"Q — awaken, the lightning", fr:"Q — Griffe sauvage, l'éclair"},
+      {id:"cq",    kind:"cast", label:"Q", haste:{stat:"qBonusAS", duration:4}, en:"Q — enter Wilding Claw", fr:"Q — Griffe sauvage"},
+      {id:"cqAwk", kind:"cast", label:"Q", awakened:true, awakenOf:"cq", haste:{stat:"qAwkAS", duration:4}, en:"Q — awaken, the lightning", fr:"Q — Griffe sauvage, l'éclair"},
       {id:"cw",    kind:"cast", label:"W", en:"W — Iron Mantle, the shield", fr:"W — Cape de fer, le bouclier"},
       {id:"cwAwk", kind:"cast", label:"W", awakened:true, awakenOf:"cw", en:"W — awaken, shield and regen", fr:"W — Cape de fer, bouclier et régénération"},
       {id:"ce",    kind:"cast", label:"E", en:"E — Blazing Stampede", fr:"E — Piétinement flamboyant"},
@@ -128,13 +128,16 @@ window.CHAMPION = {
           out.parts.push({n:"rStorm", v:A.rTotal / 8, type:"magic"});
           if(st.awakened) out.parts.push({n:"rAwkStorm", v:hp*A.rAwkTotal*0.01/8, type:"magic"});
         }
-        if(k === "q" && st.awakened && first)
-          out.parts.push({n:"lightning", v:hp*A.qLightning*0.01*6, type:"magic"});
+        if(k === "q" && st.awakened && first){ memo.bolts = 2; memo.boltsUntil = c.t + 4; }
         memo.placed = st.id;
         return out;
       }
       if(st.kind !== "attack") return out;   /* the stance rides on attacks only */
       const stance = memo.stance || key;
+      if(memo.bolts > 0 && c.t <= memo.boltsUntil + 1e-9){
+        memo.bolts--;
+        out.parts.push({n:"lightning", v:hp*A.qLightning*0.01*3, type:"magic"});
+      }
       if(stance === "q"){
         out.parts.push({n:"qOnHit", v:A.qOnHit, type:"phys"});
         out.parts.push({n:st.awakened ? "qAwkPct" : "qPct",

@@ -2395,7 +2395,7 @@ async function skinList(c){
   }
 }
 
-const CHAMP_VER = "2";        /* bump to push past a stale cache */
+const CHAMP_VER = "4";        /* bump to push past a stale cache */
 
 /* ============================================================
    CHAMPIONS
@@ -2987,11 +2987,12 @@ function computeBuild(b, target){
     const empRe = timing && timing.empower ? new RegExp(timing.empower.parts) : null;
     const stamps = new Array(seq.length).fill(0);
     const empOf = new Array(seq.length).fill(false);
+    const asAt = [];
     const lastRe = timing && timing.lasting ? new RegExp(timing.lasting.parts) : null;
     const lastOf = new Array(seq.length).fill(true);
     if(timing){
       const gcd = (timing.gcd || 0) / (timing.gcdHaste ? 1 + (tot.ah || 0)/100 : 1);
-      let t = 0, lastNew = -1e9, lastCast = -1e9, emp = 0;
+      let t = 0, lastNew = -1e9, lastCast = -1e9, emp = 0, coups = 0, elan = 0, elanFin = -1;
       const castAt = {};
       seq.forEach((sx, i) => {
         if(sx.kind === "cast" || sx.kind === "spell"){
@@ -3001,6 +3002,7 @@ function computeBuild(b, target){
           castAt[sx.id] = t;
           stamps[i] = t;
           lastCast = t;
+          if(sx.haste){ elan = A[sx.haste.stat] || 0; elanFin = t + sx.haste.duration; }
           emp = timing.empower ? timing.empower.charges : 0;
         } else if(sx.kind === "attack"){
           stamps[i] = t;
@@ -3008,7 +3010,11 @@ function computeBuild(b, target){
             && (!timing.empower.window || t - lastCast <= timing.empower.window + 1e-9));
           empOf[i] = ok;
           if(lastRe) lastOf[i] = t - lastCast <= timing.lasting.window + 1e-9;
-          t += 1 / Math.max(0.1, asNow * (ok ? 1 + (timing.empower.as || 0) : 1));
+          const pct = tot.bonusASpct - stanceAS*100 - asRampMax + rampASpct(coups)
+            + (ok ? (timing.empower.as || 0)*100 : 0) + (t <= elanFin + 1e-9 ? elan : 0);
+          asAt[i] = Math.max(0.1, Math.min(2.5, base.as * (1 + pct/100)));
+          coups++;
+          t += 1 / asAt[i];
           if(emp > 0) emp--;
         } else stamps[i] = t;
       });
@@ -3070,9 +3076,9 @@ function computeBuild(b, target){
         const hit = (autoHit - capped + built) * ampBasic * rate;
         d += hit; autoAll += hit;
         /* stacks already up when this attack starts */
-        const asHere = (asRamps.length
+        const asHere = timing ? asAt[si] : asRamps.length
           ? Math.min(2.5, base.as * (1 + (tot.bonusASpct - asRampMax + rampASpct(a - 1))/100))
-          : asNow) * (empActive && timing.empower ? 1 + (timing.empower.as || 0) : 1);
+          : asNow;
         time += 1 / Math.max(0.1, asHere);
         parts.push({n:"basicAttack", v:hit});
       }
@@ -3100,7 +3106,7 @@ function computeBuild(b, target){
       let rid = null;
       for(let t = 0; t < passes; t++){
         const one = CHAMP.onStep
-          ? CHAMP.onStep(key, st, {A, hp, cur:cur - d, a, pMul, mMul, tot, memo, onHits, charged, emp:!(timing && timing.empower) || empActive}) : null;
+          ? CHAMP.onStep(key, st, {A, hp, cur:cur - d, a, pMul, mMul, tot, memo, onHits, charged, t:timing ? stamps[si] : tHit, emp:!(timing && timing.empower) || empActive}) : null;
         if(!one) break;
         if(t === 0){ rid = one; }
         else {
@@ -5788,7 +5794,7 @@ function breakdown(bi, stance){
   const c = R.D.combo[stance], A = R.A;
   const K = {basicAttack:["basic attack","auto-attaque"], qOnHit:["Q on-hit","Q à l'impact"],
              qPct:["Q % max HP","Q % PV max"], qAwkPct:["Q awakened % max HP","Q % PV max éveillé"],
-             rOnHit:["R on-hit","R à l'impact"], lightning:["lightning x6","éclair x6"],
+             rOnHit:["R on-hit","R à l'impact"], lightning:["lightning x3","éclair x3"],
              rStorm:["R storm over 4s","tempête du R sur 4 s"],
              rAwkStorm:["R awakened storm","tempête éveillée du R"],
              runeProcs:["rune procs","procs de runes"], runeLow:["Dark Harvest","Moisson noire"]};
