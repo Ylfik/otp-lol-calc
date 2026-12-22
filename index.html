@@ -2055,8 +2055,9 @@ const ITEM_FX = {
                       {lab:"Cleave — other enemies only", src:"wiki", type:"phys", hits:4, pctTotAD:40, aoe:true}],
   "SUNFIRE AEGIS":   [{lab:"Immolate",        src:"wiki", type:"magic", hits:4, flat:20, pctBonusHP:1}],
   "HOLLOW RADIANCE": [{lab:"Immolate",        src:"wiki", type:"magic", hits:4, flat:15, pctBonusHP:1}],
-  "LIANDRY'S TORMENT":[{lab:"Torment",        src:"wiki", type:"magic", hits:1, pctTgtHP:6}],
-  "BLACKFIRE TORCH": [{lab:"Baleful Blaze",   src:"wiki", type:"magic", hits:1, flat:60, pctAP:6}],
+  "LIANDRY'S TORMENT":[{lab:"Torment",        src:"wiki", type:"magic", hits:1, pctTgtHP:6, burn:{duration:3, every:0.5}},
+                      {lab:"Suffering — 2% a second, 3 max", src:"wiki", ampPerSec:2, stackMax:3}],
+  "BLACKFIRE TORCH": [{lab:"Baleful Blaze",   src:"wiki", type:"magic", hits:1, flat:60, pctAP:6, burn:{duration:3, every:0.5}}],
   "SUNDERED SKY":    [{lab:"Lightshield Strike — bonus crit damage", src:"wiki", type:"phys", hits:1, pctTotAD:80, rng:{pctTotAD:40}}],
   /* --- ability power items --- */
   "LUDEN'S ECHO":    [{lab:"Echo — single target, 6 stacks", src:"wiki", type:"magic", hits:1, flat:150, pctAP:10}],
@@ -2188,7 +2189,7 @@ const WIKI_TIPS = {
   "STRIDEBREAKER":"Breaking Shockwave: deal 80% AD physical damage and slow by 35% (15s cooldown). Cleave: attacks on-hit deal 40% AD to enemies OTHER than your target, so it adds nothing in a duel.",
   "SUNFIRE AEGIS":"Immolate: deal 20 (+1% bonus health) magic damage every second to nearby enemies.",
   "HOLLOW RADIANCE":"Immolate: deal 15 (+1% bonus health) magic damage every second to nearby enemies.",
-  "LIANDRY'S TORMENT":"Torment: ability damage burns for 1% of the target's maximum health every 0.5s over 3s, for 6% total.",
+  "LIANDRY'S TORMENT":"Torment: ability damage burns for 1% of the target's maximum health every 0.5s over 3s, for 6% total. Suffering: 2% increased damage per second in combat, up to 3 stacks for 6%.",
   "BLACKFIRE TORCH":"Baleful Blaze: ability damage burns for 60 (+6% AP) magic damage over 3s.",
   "SUNDERED SKY":"Lightshield Strike: your first attack on a champion critically strikes for 80% total critical damage and heals you for 100% base AD (+6% missing health).",
   "LUDEN'S ECHO":"Echo: ability damage consumes all stacks to deal 75 (+5% AP) bonus magic damage (12s cooldown).",
@@ -2937,8 +2938,9 @@ function computeBuild(b, target){
     : (!!f.hits && a <= f.hits);
 
   /* what the growing amplifiers are worth after so many seconds and casts */
-  const ampGrown = (secs, casts) =>
-      ampSec.reduce((m, x) => m * (1 + x.pct * Math.min(x.max, Math.floor(secs))/100), 1)
+  const ampTime = secs =>
+      ampSec.reduce((m, x) => m * (1 + x.pct * Math.min(x.max, Math.floor(secs + 1e-9))/100), 1);
+  const ampGrown = (secs, casts) => ampTime(secs)
     * ampCast.reduce((m, x) => m * (1 + x.pct * Math.min(x.max, casts)/100), 1);
 
   const ampAt = (c, a) => ampStage.reduce((m, x) => m * (a >= x.from ? x.mul : 1), 1) * ampMul
@@ -2985,6 +2987,8 @@ function computeBuild(b, target){
     const empRe = timing && timing.empower ? new RegExp(timing.empower.parts) : null;
     const stamps = new Array(seq.length).fill(0);
     const empOf = new Array(seq.length).fill(false);
+    const lastRe = timing && timing.lasting ? new RegExp(timing.lasting.parts) : null;
+    const lastOf = new Array(seq.length).fill(true);
     if(timing){
       const gcd = (timing.gcd || 0) / (timing.gcdHaste ? 1 + (tot.ah || 0)/100 : 1);
       let t = 0, lastNew = -1e9, lastCast = -1e9, emp = 0;
@@ -3003,6 +3007,7 @@ function computeBuild(b, target){
           const ok = !!(emp > 0 && timing.empower
             && (!timing.empower.window || t - lastCast <= timing.empower.window + 1e-9));
           empOf[i] = ok;
+          if(lastRe) lastOf[i] = t - lastCast <= timing.lasting.window + 1e-9;
           t += 1 / Math.max(0.1, asNow * (ok ? 1 + (timing.empower.as || 0) : 1));
           if(emp > 0) emp--;
         } else stamps[i] = t;
@@ -3010,11 +3015,39 @@ function computeBuild(b, target){
     }
     let finChamp = 0;
 
+    const burns = [];
+    equipped.forEach(e => {
+      if(e.cond) (PV[e.it.n] || []).forEach(f => {
+        if(f.burn) burns.push({e, f, next:Infinity, until:-1});
+      });
+    });
+    let burnTail = 0;
+    const burnTo = (bu, end, out) => {
+      while(bu.next <= Math.min(end, bu.until) + 1e-9){
+        const n = Math.round(bu.f.burn.duration / bu.f.burn.every);
+        const raw = fxOne(bu.f, fxctx, hp, false) / n * mulOf(bu.f.type);
+        const v = raw * ampAt(cur, a || 1) * ampGrown(bu.next, casts);
+        add(bu.e.it.n + " — " + bu.f.lab, raw);
+        cur = Math.max(0, cur - v);
+        dmg += v;
+        const seen = out.find(y => y.item === bu.e.it && y.n === bu.f.lab);
+        if(seen){ seen.v += v; seen.ticks++; }
+        else out.push({item:bu.e.it, n:bu.f.lab, v, ticks:1});
+        bu.next += bu.f.burn.every;
+      }
+    };
+    const burnHit = (bu, first, last, out) => {
+      burnTo(bu, first, out);
+      if(!(bu.next <= bu.until + 1e-9)) bu.next = first + bu.f.burn.every;
+      bu.until = Math.max(bu.until, last + bu.f.burn.duration);
+    };
+
     seq.forEach((st, si) => {
       let d = 0;
       const parts = [];
       const empActive = !!(timing && timing.empower && st.kind === "attack" && empOf[si]);
-      const jette = x => !!(empRe && st.kind === "attack" && !empActive && empRe.test(x.n));
+      const jette = x => !!(empRe && st.kind === "attack" && !empActive && empRe.test(x.n))
+        || !!(lastRe && st.kind === "attack" && !lastOf[si] && lastRe.test(x.n));
 
       if(st.kind === "cast" || st.kind === "spell"){
         charged = true;
@@ -3024,6 +3057,8 @@ function computeBuild(b, target){
         if(arRedPer) carveStacks = Math.min(arRedCap, carveStacks + 1);
       }
       const spendsCharge = st.kind === "attack" && charged && time >= sbReadyAt;
+      const tHit = time;
+      let spellHit = false;
 
       if(st.kind === "attack"){
         a++; inst++;
@@ -3065,7 +3100,7 @@ function computeBuild(b, target){
       let rid = null;
       for(let t = 0; t < passes; t++){
         const one = CHAMP.onStep
-          ? CHAMP.onStep(key, st, {A, hp, cur:cur - d, a, pMul, mMul, tot, memo, onHits, charged}) : null;
+          ? CHAMP.onStep(key, st, {A, hp, cur:cur - d, a, pMul, mMul, tot, memo, onHits, charged, emp:!(timing && timing.empower) || empActive}) : null;
         if(!one) break;
         if(t === 0){ rid = one; }
         else {
@@ -3073,7 +3108,7 @@ function computeBuild(b, target){
             if(jette(x)) return;
             const v = x.v * mulOf(x.type);
             if(!v) return;
-            d += v; stanceDmg += v; casts++;
+            d += v; stanceDmg += v; casts++; spellHit = true;
             const seen = parts.find(y => y.n === x.n);
             seen ? seen.v += v : parts.push({n:x.n, v});
           });
@@ -3085,7 +3120,7 @@ function computeBuild(b, target){
           if(jette(x)) return;
           const v = x.v * mulOf(x.type);
           if(!v) return;
-          d += v; stanceDmg += v; casts++;   /* each landing feeds Focused Will */
+          d += v; stanceDmg += v; casts++; spellHit = true;   /* each landing feeds Focused Will */
           const seen = parts.find(y => y.n === x.n);   /* one line per effect */
           seen ? seen.v += v : parts.push({n:x.n, v});
         });
@@ -3115,6 +3150,7 @@ function computeBuild(b, target){
           const list = PV[e.it.n];
           if(!list || !e.cond) return;
           list.forEach(f => {
+            if(f.burn) return;
             if(f.aoe) return;                       /* aoe passives miss a lone target */
             if(f.spellblade ? !spendsCharge : !fires(f, a, inst)) return;
             let v = fxOne(f, fxctx, f.cur ? cur : hp, !!st.ranged) * mulOf(f.type);
@@ -3132,7 +3168,13 @@ function computeBuild(b, target){
         charged = false;
         sbReadyAt = time + SPELLBLADE_CD;   /* the clock starts on the empowered hit */
       }
-      const amp = ampAt(cur, a || 1) * ampGrown(time, casts);
+      const ticking = timing && st.field && passes > 0;
+      let grown = ampGrown(tHit, casts);
+      if(ticking){
+        grown = 0;
+        for(let k = 1; k <= passes; k++) grown += ampGrown(stamps[si] + k * st.field.every, casts) / passes;
+      }
+      const amp = ampAt(cur, a || 1) * grown;
       d *= amp;
       steps.push({n:si + 1, atk:a, awakened:!!st.awakened, kind:st.kind,
                   label:st.label || st.id, id:st.id, passes,
@@ -3140,11 +3182,30 @@ function computeBuild(b, target){
                   amp, before:cur, total:d, parts:parts.map(x => ({...x, v:x.v*amp}))});
       cur = Math.max(0, cur - d);
       dmg += d;
+
+      if(burns.length){
+        const out = [];
+        const last = si === seq.length - 1;
+        const suiv = seq[si + 1];
+        const jusque = last ? Math.max(time, finChamp)
+          : timing && (suiv.kind === "cast" || suiv.kind === "spell") ? Math.max(time, stamps[si + 1]) : time;
+        const t0 = ticking ? stamps[si] + st.field.every : tHit;
+        const t1 = ticking ? stamps[si] + passes * st.field.every : tHit;
+        burns.forEach(bu => {
+          if(spellHit) burnHit(bu, t0, t1, out);
+          burnTo(bu, jusque, out);
+        });
+        const pas = steps[steps.length - 1];
+        out.forEach(x => { pas.parts.push(x); pas.total += x.v; });
+      }
     });
+    const tail = [];
+    burns.forEach(bu => burnTo(bu, Infinity, tail));
+    burnTail = tail.reduce((t, x) => t + x.v, 0);
 
     /* effects that land once, amplified by the state at that point */
-    const lateAmp = ampAt(cur, a + 1);
-    const finals = [];
+    const lateAmp = ampAt(cur, a + 1) * ampTime(Math.max(time, finChamp));
+    const finals = tail;
     const fin = CHAMP.comboEnd ? CHAMP.comboEnd(key, {A, hp, cur, hsMul, tot}) : null;
     if(fin){
       (fin.parts || []).forEach(x => {
@@ -3176,7 +3237,7 @@ function computeBuild(b, target){
 
     const span = (timing ? Math.max(time, finChamp) : time) || A.comboTime;
     return {dmg, heal, shield, lsHeal, ovHeal, stanceDmg, attacks:a, time:span,
-            dps: dmg / span, hps: heal / span,
+            dps: (dmg - burnTail) / span, hps: heal / span,
             ms: def && def.ms ? def.ms(A) : A.msIdle,
             sustain: heal + shield,
             lines: Object.keys(lines).map(k => ({n:k, v:lines[k]})),
@@ -3223,7 +3284,7 @@ const rTip = r => (isFR() && FR_RTIP[r.id]) ? FR_RTIP[r.id] : r.tip;
 const FR_ABIL = ["Griffe sauvage", "Cape de fer", "Piétinement flamboyant", "Tempête spirituelle"];
 
 /* suffixes I wrote myself, so these do need translating */
-const FR_SUFFIX = {
+const FR_SUFFIX = {"2% a second, 3 max":"2 % par seconde, 3 max", 
   "6% x 5 stacks":"6 % x 5 charges", "4 stacks":"4 charges", "5 stacks":"5 charges",
   "10 stacks":"10 charges", "25 stacks":"25 charges", "8 stacks":"8 charges",
   "1 stack":"1 charge", "12 stacks":"12 charges", "6 stacks":"6 charges",
@@ -3677,7 +3738,7 @@ const FR_TIPS = {
 "STRIDEBREAKER": "Onde de choc : inflige 80 % de l'AD en dégâts physiques et ralentit de 35 % (15 s de recharge). Fendoir : touche les ennemis AUTRES que votre cible, donc rien en duel.",
 "SUNFIRE AEGIS": "Immolation : inflige 20 (+1 % des PV bonus) dégâts magiques par seconde aux ennemis proches.",
 "HOLLOW RADIANCE": "Immolation : inflige 15 (+1 % des PV bonus) dégâts magiques par seconde aux ennemis proches.",
-"LIANDRY'S TORMENT": "Tourment : les dégâts de compétence brûlent la cible pour 1 % de ses PV max toutes les 0,5 s pendant 3 s, soit 6 % au total.",
+"LIANDRY'S TORMENT": "Tourment : les dégâts de compétence brûlent la cible pour 1 % de ses PV max toutes les 0,5 s pendant 3 s, soit 6 % au total. Souffrance : 2 % de dégâts en plus par seconde en combat, jusqu'à 3 charges pour 6 %.",
 "BLACKFIRE TORCH": "Flambée funeste : les dégâts de compétence brûlent pour 60 (+6 % de puissance) dégâts magiques sur 3 s.",
 "SUNDERED SKY": "Frappe du bouclier de lumière : votre première attaque sur un champion inflige un critique à 80 % des dégâts critiques totaux et vous soigne de 100 % de l'AD de base (+6 % des PV manquants).",
 "LUDEN'S ECHO": "Écho : les dégâts de compétence consomment toutes les charges pour infliger 75 (+5 % de puissance) dégâts magiques bonus (12 s de recharge). Contre une cible seule, les charges inutilisées ajoutent chacune 20 %.",
@@ -5763,7 +5824,7 @@ function breakdown(bi, stance){
     ${st.parts.filter(p => p.v > 0.5).map(p => `<tr>
         <td>${p.item ? `<img class="iicon" src="${ITEM_ICON(p.item.id)}" alt="" loading="lazy"
              onerror="this.style.visibility='hidden'">` : ""}</td>
-        <td>${p.item ? esc(iName(p.item)) + " — " + esc(fxLabel(p.n)) : tag(p.n) + esc(nm(p.n))}</td>
+        <td>${p.item ? esc(iName(p.item)) + " — " + esc(fxLabel(p.n)) + (p.ticks ? " ×" + p.ticks : "") : tag(p.n) + esc(nm(p.n))}</td>
         <td>${n0(p.v)}</td></tr>`).join("")}
     ${st.parts.filter(p => p.v > 0.5).length ? "" :
       `<tr class="brk-amp"><td></td><td>${esc(stepNote(st))}</td><td>—</td></tr>`}
@@ -5787,7 +5848,10 @@ function breakdown(bi, stance){
   `).join("");
 
   const fin = c.finals.filter(f => f.v > 0.5).map(f =>
-    `<tr><td></td><td>${esc(nm(f.n))}</td><td>${n0(f.v)}</td></tr>`).join("");
+    `<tr><td>${f.item ? `<img class="iicon" src="${ITEM_ICON(f.item.id)}" alt="" loading="lazy"
+         onerror="this.style.visibility='hidden'">` : ""}</td>
+      <td>${f.item ? esc(iName(f.item)) + " — " + esc(fxLabel(f.n)) + " ×" + f.ticks : esc(nm(f.n))}</td>
+      <td>${n0(f.v)}</td></tr>`).join("");
 
   if(stance === "e"){
     return `<h3>${TR("summary")}</h3>

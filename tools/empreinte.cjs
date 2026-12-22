@@ -7,8 +7,12 @@ const ROOT = path.dirname(__dirname);
 const PORT = Number(process.env.PORT || 8750);
 const OUT = process.argv[2] || "/tmp/empreinte.json";
 
-const ITEMS_TEST = ["LORD DOMINIK'S REGARDS", "RABADON'S DEATHCAP", "GUARDIAN ANGEL",
-                    "INFINITY EDGE", "RIFTMAKER", "PLATED STEELCAPS"];
+const JEUX = {
+  temoin: ["LORD DOMINIK'S REGARDS", "RABADON'S DEATHCAP", "GUARDIAN ANGEL", "INFINITY EDGE", "VOID STAFF", "PLATED STEELCAPS"],
+  brulure: ["LIANDRY'S TORMENT", "BLACKFIRE TORCH", "RABADON'S DEATHCAP", "GUARDIAN ANGEL", "VOID STAFF", "PLATED STEELCAPS"],
+  riftmaker: ["LORD DOMINIK'S REGARDS", "RABADON'S DEATHCAP", "GUARDIAN ANGEL", "INFINITY EDGE", "RIFTMAKER", "PLATED STEELCAPS"]
+};
+const ITEMS_TEST = JEUX[process.env.JEU || "temoin"];
 
 const srv = http.createServer((req, res) => {
   const rel = (req.url || "/").split("?")[0];

@@ -46,7 +46,7 @@ const srv = http.createServer((req, res) => {
         dps: Math.round(c.dps),
         steps: c.steps.map(s => ({
           id: s.id, passes: s.passes, total: Math.round(s.total),
-          onHit: (s.parts || []).filter(p => /OnHit$/.test(p.n)).map(p => p.n + "=" + Math.round(p.v)).join("+") || "-"
+          onHit: (s.parts || []).filter(p => /OnHit$|Pct$/.test(p.n)).map(p => p.n + "=" + Math.round(p.v)).join("+") || "-"
         }))
       });
     };
@@ -62,6 +62,8 @@ const srv = http.createServer((req, res) => {
           ["LORD DOMINIK'S REGARDS", "INFINITY EDGE", "GUARDIAN ANGEL", "RAVENOUS HYDRA", "JAK'SHO, THE PROTEAN", "PLATED STEELCAPS"]);
     essai("3 stances avec haste", ["cq","cw","ce"], {q:1,w:5,e:6,r:6}, AH);
     essai("R, 6 autos : la fenetre de 4 s", ["cr","aa","aa","aa","aa","aa","aa"], {q:1,w:5,e:6,r:6}, AP);
+    essai("Q puis 8 autos", ["cq","aa","aa","aa","aa","aa","aa","aa","aa"], {q:6,w:5,e:6,r:1}, []);
+    essai("R RR W R", ["cr","crAwk","cw","cr"], {q:1,w:5,e:6,r:6}, AP);
     return JSON.stringify(rap, null, 1);
   })()`);
   console.log(out);

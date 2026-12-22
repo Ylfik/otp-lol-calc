@@ -16,11 +16,12 @@ window.CHAMPION = {
        en:"R — Wingborne Storm", fr:"R — Tempête spirituelle"},
       {id:"crAwk", kind:"cast", label:"R", awakened:true, awakenOf:"cr",
        times:() => 8,
-       field:{duration:4, every:0.5, endedBy:["cr", "crAwk"]},
+       field:{duration:4, every:0.5, endedBy:["crAwk"]},
        en:"R — awaken, the glacial storm", fr:"R — Tempête spirituelle, la tempête glaciale"}
     ],
     timing:{gcd:1.5, gcdHaste:true, awakenMin:0.25,
-            empower:{charges:2, as:0.30, window:4, parts:"^[qwer]OnHit$"}},
+            empower:{charges:2, as:0.30, window:4, parts:"^(qPct|qAwkPct|rOnHit)$"},
+            lasting:{window:4, parts:"^qOnHit$"}},
     key:"udyr", name:"Udyr", splash:3,
     base:{hp:[664,92], mana:[271,50], ad:[62,4], ar:[31,4.7], mr:[32,2.05],
           as:0.65, asPerLevel:3, ms:350},
@@ -140,7 +141,7 @@ window.CHAMPION = {
                         v:hp*(st.awakened ? A.qAwkPct : A.qPct)*0.01, type:"phys"});
       }
       if(stance === "r") out.parts.push({n:"rOnHit", v:A.rOnHit, type:"magic"});
-      if(stance === "w"){
+      if(stance === "w" && c.emp){
         out.lsPct = st.awakened ? A.wAwkLifest : A.wLifesteal;
         out.heal  = st.awakened ? A.wAwkHeal : A.wHeal;
       }
